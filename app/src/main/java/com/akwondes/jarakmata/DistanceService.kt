@@ -3,7 +3,10 @@ package com.akwondes.jarakmata
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Color
 import android.graphics.PixelFormat
@@ -11,6 +14,8 @@ import android.graphics.Typeface
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -42,16 +47,30 @@ class DistanceService : LifecycleService() {
 
     private lateinit var wm: WindowManager
     private lateinit var executor: ExecutorService
+    private val handler = Handler(Looper.getMainLooper())
     private var detector: FaceDetector? = null
+    private var provider: ProcessCameraProvider? = null
     private var overlay: LinearLayout? = null
     private var distText: TextView? = null
 
     private var focalMm: Float? = null
     private var sensorLongMm: Float? = null
 
-    private var lastTs = 0L
+    @Volatile private var lastTs = 0L
+    @Volatile private var bindTs = 0L
+    @Volatile private var paused = false
+    private var sleeping = false
     private var closeCount = 0
     private var farCount = 0
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> onScreenOff()
+                Intent.ACTION_SCREEN_ON -> onScreenOn()
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -65,6 +84,11 @@ class DistanceService : LifecycleService() {
                 .build()
         )
         readCameraInfo()
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+        }
+        ContextCompat.registerReceiver(this, screenReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         startCamera()
         Monitor.running.value = true
     }
@@ -76,18 +100,23 @@ class DistanceService : LifecycleService() {
 
     private fun startInForeground() {
         val nm = getSystemService(NotificationManager::class.java)
+        nm.deleteNotificationChannel("jarak")
         nm.createNotificationChannel(
-            NotificationChannel("jarak", "Pemantau jarak layar", NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel("jarak_min", "Pemantau jarak layar (senyap)", NotificationManager.IMPORTANCE_MIN)
         )
         val pi = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
         )
-        val n = NotificationCompat.Builder(this, "jarak")
+        val n = NotificationCompat.Builder(this, "jarak_min")
             .setSmallIcon(android.R.drawable.ic_menu_view)
             .setContentTitle("Pemantau jarak layar aktif")
             .setContentText("Peringatan jika kurang dari ${Prefs.threshold(this).toInt()} cm")
             .setContentIntent(pi)
             .setOngoing(true)
+            .setSilent(true)
+            .setShowWhen(false)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
             .build()
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA)
@@ -113,24 +142,54 @@ class DistanceService : LifecycleService() {
     }
 
     private fun startCamera() {
+        if (paused) return
+        sleeping = false
         val future = ProcessCameraProvider.getInstance(this)
         future.addListener({
-            val provider = future.get()
+            if (paused) return@addListener
+            val p = future.get()
+            provider = p
             val analysis = ImageAnalysis.Builder()
-                .setTargetResolution(Size(640, 480))
+                .setTargetResolution(Size(320, 240)) // cukup untuk deteksi mata, lebih hemat
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                 .build()
             analysis.setAnalyzer(executor) { proxy -> analyze(proxy) }
-            provider.unbindAll()
-            provider.bindToLifecycle(this, CameraSelector.DEFAULT_FRONT_CAMERA, analysis)
+            p.unbindAll()
+            bindTs = SystemClock.elapsedRealtime()
+            p.bindToLifecycle(this, CameraSelector.DEFAULT_FRONT_CAMERA, analysis)
         }, ContextCompat.getMainExecutor(this))
+    }
+
+    private fun onScreenOff() {
+        paused = true
+        handler.removeCallbacksAndMessages(null)
+        provider?.unbindAll()
+        hideOverlay()
+        closeCount = 0
+        farCount = 0
+    }
+
+    private fun onScreenOn() {
+        paused = false
+        startCamera()
+    }
+
+    /** Mode hemat: matikan kamera sebentar saat wajah jauh, lalu cek lagi. */
+    private fun maybeSleep(near: Boolean) {
+        if (!Prefs.eco(this) || near || overlay != null || sleeping || paused) return
+        sleeping = true
+        handler.post {
+            provider?.unbindAll()
+            handler.postDelayed({ startCamera() }, SLEEP_MS)
+        }
     }
 
     @androidx.annotation.OptIn(ExperimentalGetImage::class)
     private fun analyze(proxy: ImageProxy) {
         val now = SystemClock.elapsedRealtime()
         val img = proxy.image
-        if (now - lastTs < 400 || img == null) { // sekitar 2-3 sampel per detik
+        // lewati frame awal setelah kamera menyala (eksposur belum stabil)
+        if (paused || now - bindTs < 700 || now - lastTs < 400 || img == null) {
             proxy.close()
             return
         }
@@ -158,6 +217,7 @@ class DistanceService : LifecycleService() {
     }
 
     private fun handle(rawCm: Float?) {
+        if (paused) return
         val cm = rawCm?.times(Prefs.calib(this))
         Monitor.raw.value = rawCm
         Monitor.distance.value = cm
@@ -174,6 +234,9 @@ class DistanceService : LifecycleService() {
         if (overlay != null && cm != null) {
             distText?.text = "Jarak sekarang ${"%.0f".format(cm)} cm (minimal ${th.toInt()} cm)"
         }
+
+        val near = cm != null && cm < th + 5f
+        maybeSleep(near)
     }
 
     private fun showOverlay() {
@@ -237,6 +300,8 @@ class DistanceService : LifecycleService() {
     }
 
     override fun onDestroy() {
+        runCatching { unregisterReceiver(screenReceiver) }
+        handler.removeCallbacksAndMessages(null)
         hideOverlay()
         detector?.close()
         executor.shutdown()
@@ -247,5 +312,6 @@ class DistanceService : LifecycleService() {
 
     companion object {
         private const val IPD_MM = 63f // rata-rata jarak pupil dewasa
+        private const val SLEEP_MS = 3000L
     }
 }

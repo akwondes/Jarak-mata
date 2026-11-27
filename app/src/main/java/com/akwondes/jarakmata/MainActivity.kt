@@ -26,6 +26,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -77,6 +78,7 @@ fun Screen() {
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { tick++ }
 
     var th by remember { mutableFloatStateOf(Prefs.threshold(ctx)) }
+    var eco by remember { mutableStateOf(Prefs.eco(ctx)) }
     var actual by remember { mutableStateOf("30") }
     val running by Monitor.running.collectAsState()
     val dist by Monitor.distance.collectAsState()
@@ -101,8 +103,8 @@ fun Screen() {
                     Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}"))
                 )
             }) { Text("Izinkan tampil di atas aplikasi lain") }
-        if (notifOk) Text("✔ Notifikasi") else
-            Button(onClick = { notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }) { Text("Izinkan notifikasi") }
+        if (notifOk) Text("✔ Notifikasi (boleh dimatikan di pengaturan HP)") else
+            Button(onClick = { notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }) { Text("Izinkan notifikasi (opsional)") }
         OutlinedButton(onClick = {
             ctx.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
         }) { Text("Atur baterai: pilih Jarak Mata, Tidak dibatasi") }
@@ -113,6 +115,15 @@ fun Screen() {
             Text("${th.toInt()} cm", fontSize = 22.sp)
             OutlinedButton(onClick = { th = (th + 1f).coerceAtMost(60f); Prefs.setThreshold(ctx, th) }) { Text("+") }
         }
+
+        Row(
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Text("Mode hemat baterai", fontSize = 16.sp)
+            Switch(checked = eco, onCheckedChange = { eco = it; Prefs.setEco(ctx, it) })
+        }
+        Text("Saat wajah jauh, kamera dimatikan 3 detik di sela pengecekan. Kamera juga mati saat layar mati.")
 
         Text("3. Jalankan", fontSize = 18.sp)
         Button(
