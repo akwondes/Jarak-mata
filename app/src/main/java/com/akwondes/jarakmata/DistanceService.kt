@@ -60,6 +60,7 @@ class DistanceService : LifecycleService() {
     @Volatile private var bindTs = 0L
     @Volatile private var paused = false
     private var sleeping = false
+    private var lastNearTs = 0L
     private var closeCount = 0
     private var farCount = 0
 
@@ -206,7 +207,7 @@ class DistanceService : LifecycleService() {
                     val fm = focalMm
                     val sm = sensorLongMm
                     val focalPx = if (fm != null && sm != null) fm / sm * longSidePx else 0.62f * longSidePx
-                    val rawCm = focalPx * IPD_MM / ipdPx / 10f
+                    val rawCm = focalPx * Prefs.ipd(this) / ipdPx / 10f
                     handle(rawCm)
                 } else {
                     handle(null)
@@ -218,24 +219,44 @@ class DistanceService : LifecycleService() {
 
     private fun handle(rawCm: Float?) {
         if (paused) return
+        val now = SystemClock.elapsedRealtime()
         val cm = rawCm?.times(Prefs.calib(this))
         Monitor.raw.value = rawCm
         Monitor.distance.value = cm
         val th = Prefs.threshold(this)
 
-        if (cm != null && cm < th) {
-            closeCount++; farCount = 0
-        } else if (cm == null || cm >= th + 2f) {
-            farCount++; closeCount = 0
+        if (cm != null && cm < th + 3f) lastNearTs = now
+        val recentlyNear = now - lastNearTs < 2000
+
+        if (cm != null) {
+            if (cm < th) {
+                closeCount++; farCount = 0
+            } else if (cm >= th + 2f) {
+                farCount++; closeCount = 0
+            }
+        } else {
+            // Wajah tidak terbaca. Jika baru saja sangat dekat, kemungkinan wajah
+            // terlalu dekat sampai terpotong di kamera, jadi dianggap terlalu dekat.
+            if (overlay != null) {
+                if (now - lastNearTs > 15000) farCount++
+            } else if (recentlyNear) {
+                closeCount++; farCount = 0
+            } else {
+                farCount++; closeCount = 0
+            }
         }
 
         if (overlay == null && closeCount >= 2) showOverlay()
         if (overlay != null && farCount >= 2) hideOverlay()
-        if (overlay != null && cm != null) {
-            distText?.text = "Jarak sekarang ${"%.0f".format(cm)} cm (minimal ${th.toInt()} cm)"
+        if (overlay != null) {
+            distText?.text = if (cm != null) {
+                "Jarak sekarang ${"%.0f".format(cm)} cm (minimal ${th.toInt()} cm)"
+            } else {
+                "Wajah terlalu dekat sampai tidak terbaca"
+            }
         }
 
-        val near = cm != null && cm < th + 5f
+        val near = recentlyNear || overlay != null || (cm != null && cm < th + 5f)
         maybeSleep(near)
     }
 
@@ -311,7 +332,6 @@ class DistanceService : LifecycleService() {
     }
 
     companion object {
-        private const val IPD_MM = 63f // rata-rata jarak pupil dewasa
         private const val SLEEP_MS = 3000L
     }
 }

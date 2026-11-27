@@ -79,6 +79,7 @@ fun Screen() {
 
     var th by remember { mutableFloatStateOf(Prefs.threshold(ctx)) }
     var eco by remember { mutableStateOf(Prefs.eco(ctx)) }
+    var ipd by remember { mutableFloatStateOf(Prefs.ipd(ctx)) }
     var actual by remember { mutableStateOf("30") }
     val running by Monitor.running.collectAsState()
     val dist by Monitor.distance.collectAsState()
@@ -124,6 +125,18 @@ fun Screen() {
             Switch(checked = eco, onCheckedChange = { eco = it; Prefs.setEco(ctx, it) })
         }
         Text("Saat wajah jauh, kamera dimatikan 3 detik di sela pengecekan. Kamera juga mati saat layar mati.")
+
+        Text("Pemakai", fontSize = 18.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("Dewasa" to 63f, "Anak" to 55f, "Anak kecil" to 50f).forEach { (nama, v) ->
+                if (ipd == v) {
+                    Button(onClick = {}) { Text(nama) }
+                } else {
+                    OutlinedButton(onClick = { ipd = v; Prefs.setIpd(ctx, v); Prefs.setCalib(ctx, 1f) }) { Text(nama) }
+                }
+            }
+        }
+        Text("Wajah anak lebih kecil. Pilih sesuai pemakai, lalu kalibrasi ulang.")
 
         Text("3. Jalankan", fontSize = 18.sp)
         Button(

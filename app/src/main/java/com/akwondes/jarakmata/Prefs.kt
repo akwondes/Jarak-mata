@@ -9,6 +9,8 @@ object Prefs {
     fun setThreshold(c: Context, v: Float) = sp(c).edit().putFloat("th", v).apply()
     fun calib(c: Context) = sp(c).getFloat("cal", 1f)
     fun setCalib(c: Context, v: Float) = sp(c).edit().putFloat("cal", v).apply()
+    fun ipd(c: Context) = sp(c).getFloat("ipd", 63f)
+    fun setIpd(c: Context, v: Float) = sp(c).edit().putFloat("ipd", v).apply()
     fun eco(c: Context) = sp(c).getBoolean("eco", true)
     fun setEco(c: Context, v: Boolean) = sp(c).edit().putBoolean("eco", v).apply()
 }
