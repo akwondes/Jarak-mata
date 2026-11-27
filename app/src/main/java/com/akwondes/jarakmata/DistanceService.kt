@@ -42,6 +42,7 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.random.Random
 
 class DistanceService : LifecycleService() {
 
@@ -61,6 +62,7 @@ class DistanceService : LifecycleService() {
     @Volatile private var paused = false
     private var sleeping = false
     private var lastNearTs = 0L
+    private var lastMsg = -1
     private var closeCount = 0
     private var farCount = 0
 
@@ -262,6 +264,7 @@ class DistanceService : LifecycleService() {
 
     private fun showOverlay() {
         if (!Settings.canDrawOverlays(this)) return
+        val pesan = pickMessage()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -269,14 +272,14 @@ class DistanceService : LifecycleService() {
             setPadding(48, 48, 48, 48)
         }
         val title = TextView(this).apply {
-            text = "JAUHKAN LAYAR"
-            textSize = 36f
+            text = pesan.first
+            textSize = 32f
             setTextColor(Color.WHITE)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
         }
         val sub = TextView(this).apply {
-            text = "Layar terlalu dekat dengan mata"
+            text = pesan.second
             textSize = 20f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
@@ -309,6 +312,16 @@ class DistanceService : LifecycleService() {
         }
     }
 
+    /** Pilih pesan acak, tidak sama dengan pesan sebelumnya. */
+    private fun pickMessage(): Pair<String, String> {
+        var i: Int
+        do {
+            i = Random.nextInt(PESAN.size)
+        } while (i == lastMsg && PESAN.size > 1)
+        lastMsg = i
+        return PESAN[i]
+    }
+
     private fun hideOverlay() {
         overlay?.let { runCatching { wm.removeView(it) } }
         overlay = null
@@ -333,5 +346,28 @@ class DistanceService : LifecycleService() {
 
     companion object {
         private const val SLEEP_MS = 3000L
+
+        private val PESAN = listOf(
+            "MATAMU MINTA CUTI!" to "Jauhkan layar sedikit, biar matamu tidak juling.",
+            "AWAS, HIDUNG NEMPEL LAYAR!" to "Layarnya tidak akan kabur, tenang saja.",
+            "LAYAR BUKAN BANTAL!" to "Mundur dulu ya, mata butuh ruang bernapas.",
+            "KAMU LAGI CIUM LAYAR?" to "Mundur dikit, nanti layarnya baper.",
+            "MUNDUR, KAPTEN!" to "Jarak aman sudah terlewati, mundur tiga langkah.",
+            "MATA LAGI TERIAK MINTA TOLONG!" to "Jauhkan HP, kasihan mata kecilmu.",
+            "HP-NYA GAK AKAN LARI!" to "Pegang agak jauh, tontonannya tetap seru.",
+            "PERINGATAN: MATA PANDA MENDEKAT" to "Jauhkan layar sebelum matamu jadi kotak.",
+            "HALO, ADA YANG KEDEKETAN!" to "Layar dan matamu butuh jaga jarak.",
+            "WOY, INI BUKAN KACA PEMBESAR!" to "Semua tetap kelihatan kok dari jauh.",
+            "ALARM MATA BERBUNYI!" to "Tiut tiut tiut, mundur sedikit ya.",
+            "LAYARNYA MALU DIDEKATIN!" to "Beri dia ruang, mundur sedikit.",
+            "MATAMU BUKAN KAMERA MACRO!" to "Fokus dari jauh juga bisa kok.",
+            "AWAS, LAYARNYA MASUK MATA!" to "Mundur satu jengkal, ya.",
+            "JARAK AMAN DILANGGAR!" to "Polisi mata siap menilang. Mundur dulu!",
+            "MATAMU LAGI LEMBUR NIH!" to "Kasih istirahat dengan menjauhkan layar.",
+            "TOLONG, LAYARNYA SESAK NAPAS!" to "Mundur dikit biar dia bisa bernapas.",
+            "KAMU HAMPIR MASUK KE DALAM HP!" to "Tahan, jangan ikut masuk. Mundur ya.",
+            "SI MATA BILANG: JAUHAN DIKIT DONG" to "Nanti dia berterima kasih, janji.",
+            "ZONA BAHAYA MATA!" to "Segera mundur sampai zona aman."
+        )
     }
 }
